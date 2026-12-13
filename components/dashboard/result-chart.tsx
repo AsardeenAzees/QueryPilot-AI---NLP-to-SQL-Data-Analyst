@@ -7,20 +7,24 @@ import {
   ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { Card } from "@/components/ui/card";
-import type { QueryResponse } from "@/lib/query/schemas";
+import { chartForResult, type QueryResponse } from "@/lib/query/schemas";
 
 const COLORS = ["#0ea5e9", "#6366f1", "#14b8a6", "#f59e0b", "#f43f5e", "#8b5cf6"];
 
 export default function ResultChart({ result }: { result: QueryResponse }) {
-  const { chart, rows } = result;
-  const chartRows = useMemo(() => rows.slice(0, 20), [rows]);
+  const { rows } = result;
+  const chart = chartForResult(result.chart, result.columns, rows);
+  const chartRows = useMemo(() => {
+    if (!chart.yKey) return [];
+    const key = chart.yKey;
+    return rows.slice(0, 20).map(row => ({ ...row, [key]: Number(row[key]) }));
+  }, [rows, chart.yKey]);
   if (chart.type === "none" || !chart.xKey || !chart.yKey || chartRows.length === 0) return null;
-  if (!chartRows.some((row) => typeof row[chart.yKey as string] === "number")) return null;
   const common = { data: chartRows, margin: { top: 8, right: 12, bottom: 12, left: 0 } };
   const tooltipStyle = { background: "var(--surface-raised)", border: "1px solid var(--border)", borderRadius: 12, color: "var(--text)" };
   return (
     <Card className="p-4 sm:p-6" aria-label="Result chart">
-      <div className="mb-5 flex items-center gap-2"><BarChart3 className="size-4 text-[var(--accent)]" aria-hidden="true" /><h3 className="text-sm font-bold text-[var(--text)]">Visual breakdown</h3></div>
+      <div className="mb-5 flex items-center gap-2"><BarChart3 className="size-4 text-[var(--accent)]" aria-hidden="true" /><h3 className="text-sm font-bold text-[var(--text)]">Visual breakdown{rows.length > 20 ? " (first 20 rows)" : ""}</h3></div>
       <div className="h-72 w-full sm:h-80">
         <ResponsiveContainer width="100%" height="100%">
           {chart.type === "bar" ? (

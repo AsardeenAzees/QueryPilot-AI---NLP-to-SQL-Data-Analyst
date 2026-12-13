@@ -8,7 +8,7 @@ import type { DatasetConfig, SemanticModel } from "./types";
 function safeConfigPath(relativePath: string): string {
   const root = process.cwd();
   const resolved = path.resolve(root, relativePath);
-  if (!resolved.startsWith(root)) throw new Error("Configuration path escapes the project root.");
+  if (!resolved.startsWith(root + path.sep)) throw new Error("Configuration path escapes the project root.");
   return resolved;
 }
 

@@ -1,67 +1,69 @@
 import { NextResponse } from "next/server";
-import { ZodError } from "zod";
+import { scopeQuestion, leaderboardPlan } from "@/lib/query/intent";
 import { generateQuery, repairQuery } from "@/lib/ai/gemini";
 import { GeminiQueryError } from "@/lib/ai/errors";
 import { loadSemanticModel } from "@/lib/data/loaders";
 import { executeReadOnlyQuery } from "@/lib/db/neon";
 import { cacheResult, checkRateLimit, getCachedResult, isQueryRateLimitEnabled } from "@/lib/rate-limit/upstash";
-import { questionSchema, type GeneratedQuery, type QueryResponse } from "@/lib/query/schemas";
+import { chartForResult, queryResponseSchema, questionSchema, type GeneratedQuery, type QueryResponse } from "@/lib/query/schemas";
 import { createLocalSummary } from "@/lib/query/summary";
-import { enforceRowLimit, SqlValidationError, validateSql } from "@/lib/query/sql-validator";
+import { enforceRowLimit, IntentMismatchError, SqlValidationError, validateSql } from "@/lib/query/sql-validator";
 
+export const maxDuration = 60;
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 function ipAddress(request: Request): string {
+  if (process.env.VERCEL === "1") return request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() || "unknown";
   return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "unknown";
 }
 
-function errorResponse(message: string, status: number, code: string) {
-  return NextResponse.json({ error: message, code }, { status });
+class BodyTooLarge extends Error {}
+async function readBody(request: Request, signal: AbortSignal) {
+  const maxBytes = 8192;
+  if (Number(request.headers.get("content-length")) > maxBytes) throw new BodyTooLarge();
+  const reader = request.body?.getReader();
+  if (!reader) throw new SyntaxError();
+  const cancel = () => { void reader.cancel().catch(() => undefined); };
+  signal.throwIfAborted();
+  signal.addEventListener("abort", cancel, { once: true });
+  let bytes = 0;
+  const chunks: Uint8Array[] = [];
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) { await reader.cancel(); throw new BodyTooLarge(); }
+      chunks.push(value);
+    }
+  } finally { signal.removeEventListener("abort", cancel); reader.releaseLock(); }
+  signal.throwIfAborted();
+  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
 }
 
-function logServerError(stage: string, error: unknown): void {
-  const details = error instanceof Error ? `${error.name}: ${error.message}` : "Unknown error";
-  console.error(`[QueryPilot:${stage}] ${details}`);
-  if (error instanceof Error && error.cause instanceof Error) {
-    const safeCause = error.cause.message
-      .replace(/(key=)[^&\s]+/gi, "$1[redacted]")
-      .replace(/postgres(?:ql)?:\/\/[^\s]+/gi, "[redacted database URL]");
-    console.error(`[QueryPilot:${stage}:cause] ${error.cause.name}: ${safeCause}`);
-  }
-}
-
-function mockResponse(question: string): QueryResponse {
-  const wickets = question.toLowerCase().includes("wicket");
-  const columns = wickets ? ["bowler", "wickets"] : ["batter", "sixes"];
-  const rows = wickets
-    ? [{ bowler: "YS Chahal", wickets: 221 }, { bowler: "DJ Bravo", wickets: 183 }]
-    : [{ batter: "CH Gayle", sixes: 359 }, { batter: "RG Sharma", sixes: 281 }];
-  return {
-    title: wickets ? "IPL wicket leaders" : "IPL six-hitting leaders",
-    shortAnswerInstruction: "State the leading player and total.",
-    summary: wickets ? "YS Chahal leads with 221 wickets." : "CH Gayle leads with 359 sixes.",
-    sql: wickets ? "SELECT bowler, COUNT(*) AS wickets FROM ball_by_ball GROUP BY bowler ORDER BY wickets DESC LIMIT 10" : "SELECT batter, COUNT(*) AS sixes FROM ball_by_ball WHERE batter_runs = 6 GROUP BY batter ORDER BY sixes DESC LIMIT 10",
-    chart: { type: "bar", xKey: columns[0], yKey: columns[1] },
-    columns,
-    rows,
-    rowCount: rows.length,
-    executionTimeMs: 42.1,
-    cached: false,
-  };
-}
-
-async function executePlan(plan: GeneratedQuery, model: Awaited<ReturnType<typeof loadSemanticModel>>) {
-  const safeSql = enforceRowLimit(validateSql(plan.sql, model));
-  const result = await executeReadOnlyQuery(safeSql);
+async function executePlan(plan: GeneratedQuery, model: Awaited<ReturnType<typeof loadSemanticModel>>, signal: AbortSignal, question: string) {
+  const safeSql = enforceRowLimit(validateSql(plan.sql, model, question));
+  const result = await executeReadOnlyQuery(safeSql, signal);
   return { plan, safeSql, result };
 }
 
 export async function POST(request: Request) {
+  const requestId = crypto.randomUUID();
+  const started = performance.now();
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(45000)]);
+  let stage = "input", repaired = false;
+  const log = (outcome: string, extra = {}) => console.info(JSON.stringify({ requestId, stage, outcome, repaired, durationMs: Math.round(performance.now() - started), ...extra }));
+  function errorResponse(error: string, status: number, code: string) {
+    log(code);
+    return NextResponse.json({ error, code, requestId, retryable: status >= 500 && !code.includes("CONFIGURATION") }, { status, headers: { "X-Request-ID": requestId, "Cache-Control": "no-store" } });
+  }
   let body: unknown;
   try {
-    body = await request.json();
-  } catch {
+    body = await readBody(request, signal);
+  } catch (error) {
+    if (signal.aborted) return errorResponse("The request timed out while receiving the question.", 408, "QUERY_TIMEOUT");
+    if (error instanceof BodyTooLarge) return errorResponse("The request is too large.", 413, "BODY_TOO_LARGE");
     return errorResponse("The request body must be valid JSON.", 400, "INVALID_JSON");
   }
 
@@ -72,78 +74,100 @@ export async function POST(request: Request) {
 
   const { question } = parsedQuestion.data;
   try {
+    stage = "rate-limit";
     if (isQueryRateLimitEnabled()) {
       let rate;
       try {
         rate = await checkRateLimit(ipAddress(request));
-      } catch (error) {
-        logServerError("rate-limit", error);
+      } catch {
         return errorResponse("Request protection is temporarily unavailable. Please try again shortly.", 503, "RATE_LIMIT_UNAVAILABLE");
       }
 
       if (!rate.success) {
+        log("RATE_LIMITED");
         return NextResponse.json(
-          { error: `You’ve reached today’s ${rate.limit}-question limit. Please try again after the limit resets.`, code: "RATE_LIMITED", reset: rate.reset, limit: rate.limit },
-          { status: 429, headers: { "Retry-After": String(Math.max(1, Math.ceil((rate.reset - Date.now()) / 1000))) } },
+          { error: `You’ve reached the ${rate.limit}-question limit for this window. Please try again after the limit resets.`, code: "RATE_LIMITED", requestId, retryable: false, reset: rate.reset, limit: rate.limit },
+          { status: 429, headers: { "X-Request-ID": requestId, "Retry-After": String(Math.max(1, Math.ceil((rate.reset - Date.now()) / 1000))) } },
         );
       }
     }
 
-    if (process.env.E2E_MOCK_API === "true") return NextResponse.json(mockResponse(question));
+    const scope = scopeQuestion(question);
+    if (scope.issue) return errorResponse(scope.issue.message, 422, scope.issue.code);
+    stage = "cache";
     let cached: QueryResponse | null = null;
     try {
       cached = await getCachedResult(question);
-    } catch (error) {
-      logServerError("cache-read", error);
+    } catch {
+      log("cache-read-failed");
     }
-    if (cached) return NextResponse.json({ ...cached, cached: true });
+    signal.throwIfAborted();
+    if (cached) {
+      log("cache-hit");
+      return NextResponse.json({ ...cached, cached: true }, { headers: { "X-Request-ID": requestId, "Cache-Control": "private, no-store" } });
+    }
 
+    stage = "planning";
     const model = await loadSemanticModel("ipl");
-    let plan = await generateQuery(question, model);
+    const local = leaderboardPlan(scope.question);
+    const planningStarted = performance.now();
+    let plan = local ?? await generateQuery(scope.question, model, signal);
+    log("planned", { planner: local ? "local" : "gemini", planningMs: Math.round(performance.now() - planningStarted) });
+    stage = "database";
     let executed;
     try {
-      executed = await executePlan(plan, model);
+      executed = await executePlan(plan, model, signal, scope.question);
     } catch (error) {
-      if (error instanceof SqlValidationError || process.env.ENABLE_QUERY_REPAIR === "false") throw error;
-      const databaseMessage = error instanceof Error ? error.message : "Unknown PostgreSQL error";
-      plan = await repairQuery(question, plan.sql, databaseMessage, model);
-      executed = await executePlan(plan, model);
+      const state = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+      if (local || signal.aborted || !["42703","42803","42883","42702","42804"].includes(state) || process.env.ENABLE_QUERY_REPAIR === "false") throw error;
+      stage = "repair";
+      repaired = true;
+      plan = await repairQuery(scope.question, plan.sql, "SQLSTATE " + state, model, signal);
+      stage = "database";
+      executed = await executePlan(plan, model, signal, scope.question);
     }
 
     const response: QueryResponse = {
       title: executed.plan.title,
       shortAnswerInstruction: executed.plan.shortAnswerInstruction,
-      summary: createLocalSummary(executed.result.rows, executed.result.columns, executed.plan.shortAnswerInstruction),
+      summary: createLocalSummary(executed.result.rows, executed.result.columns) + (/\bipl_match\b/i.test(executed.safeSql) && /\bball_by_ball\b/i.test(executed.safeSql) ? " Match metadata is unavailable for 63 recorded deliveries." : ""),
       sql: executed.safeSql,
-      chart: executed.plan.chart,
+      chart: chartForResult(executed.plan.chart, executed.result.columns, executed.result.rows),
       columns: executed.result.columns,
       rows: executed.result.rows,
       rowCount: executed.result.rows.length,
       executionTimeMs: executed.result.executionTimeMs,
       cached: false,
+      outcome: scope.warnings.length ? "partial" : executed.result.rows.length ? "success" : "empty",
+      warnings: scope.warnings,
     };
+    queryResponseSchema.parse(response);
     try {
-      await cacheResult(question, response);
-    } catch (error) {
-      logServerError("cache-write", error);
+      if (!scope.warnings.length) await cacheResult(question, response);
+    } catch {
+      log("cache-write-failed");
     }
-    return NextResponse.json(response, { headers: { "Cache-Control": "private, no-store" } });
+    log(response.outcome ?? "success", { rows: response.rowCount, dbMs: response.executionTimeMs, planner: local ? "local" : "gemini" });
+    return NextResponse.json(response, { headers: { "Cache-Control": "private, no-store", "X-Request-ID": requestId } });
   } catch (error) {
+    if (signal.aborted) return errorResponse("The analysis deadline expired. Try a narrower question.", 504, "QUERY_TIMEOUT");
     if (error instanceof GeminiQueryError) {
-      logServerError(`gemini-${error.reason}`, error);
-      if (error.reason === "configuration") return errorResponse("Gemini is not configured correctly for this deployment. Check the Vercel Production environment variables and redeploy.", 503, "AI_CONFIGURATION");
+      if (error.reason === "configuration") return errorResponse("Gemini is not configured correctly for this deployment. Please try again after the service configuration is updated.", 503, "AI_CONFIGURATION");
       if (error.reason === "busy") return errorResponse("The AI service has reached a quota or traffic limit. Please try again later.", 503, "AI_BUSY");
       if (error.reason === "invalid_response") return errorResponse("Gemini returned an answer that could not be validated. Please retry the question.", 502, "AI_INVALID_RESPONSE");
       if (error.reason === "not_answerable") return errorResponse("That question cannot be answered objectively from the IPL dataset. Try asking for a measurable statistic such as runs, wickets, strike rate, or matches won.", 422, "QUESTION_NOT_ANSWERABLE");
-      return errorResponse("Gemini is temporarily unavailable. QueryPilot retried once, but the service did not recover. Please try again shortly.", 503, "AI_UNAVAILABLE");
+      return errorResponse("Gemini is temporarily unavailable. Please try again shortly.", 503, "AI_UNAVAILABLE");
     }
-    if (error instanceof ZodError) return errorResponse("Gemini returned an answer that could not be validated. Please retry the question.", 502, "AI_INVALID_RESPONSE");
+    if (error instanceof IntentMismatchError) return errorResponse("The generated query could not be verified for the requested period. Try specifying a single season.", 422, "QUERY_PLAN_FAILED");
     if (error instanceof SqlValidationError) return errorResponse("The generated query did not pass security validation.", 422, "UNSAFE_SQL");
-    const message = error instanceof Error ? error.message : "Unknown error";
-    if (/429|quota|rate.?limit/i.test(message)) return errorResponse("The AI service is busy right now. Please try again shortly.", 503, "AI_BUSY");
-    if (/timeout|fetch failed|connection/i.test(message)) return errorResponse("The data service is warming up. Please retry in a moment.", 503, "DATA_UNAVAILABLE");
-    logServerError("unexpected", error);
-    return errorResponse("An unexpected server error occurred while preparing the answer. Please retry; if it continues, check the Vercel function logs using code QUERY_FAILED.", 500, "QUERY_FAILED");
+    if (stage === "database") {
+      if (error instanceof Error && error.name === "TimeoutError") return errorResponse("The database did not respond before its deadline.", 504, "QUERY_TIMEOUT");
+      if (error instanceof Error && error.message === "DATABASE_URL is not configured.") return errorResponse("The dataset connection requires configuration.", 503, "DATA_CONFIGURATION");
+      if (error && typeof error === "object" && "code" in error && /^42/.test(String(error.code))) return errorResponse("The analysis could not be expressed as a valid dataset query. Try specifying the statistic and season.", 422, "QUERY_PLAN_FAILED");
+      if (error && typeof error === "object" && "code" in error && error.code === "57014") return errorResponse("The database time limit was reached. Try narrowing the question.", 504, "QUERY_TIMEOUT");
+      return errorResponse("The data service could not complete the query. Please retry or narrow the question.", 503, "DATA_UNAVAILABLE");
+    }
+    return errorResponse("The analysis could not be completed. Reference " + requestId, 500, "QUERY_FAILED");
   }
 
 }

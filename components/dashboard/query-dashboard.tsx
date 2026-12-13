@@ -10,20 +10,16 @@ import { SiteFooter } from "@/components/layout/site-footer";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge } from "@/components/ui/status-badge";
-import type { QueryResponse, QueryValue } from "@/lib/query/schemas";
+import { queryResponseSchema, type QueryResponse, type QueryValue } from "@/lib/query/schemas";
 import { ErrorState } from "./error-state";
 import { QueryForm } from "./query-form";
 import { QueryHistory, type HistoryItem } from "./query-history";
-import { QueryProgress, QUERY_STEPS } from "./query-progress";
+import { QueryProgress } from "./query-progress";
 import { ResultPanel } from "./result-panel";
 
 interface Overview { seasons: QueryValue; matches: QueryValue; deliveries: QueryValue; players: QueryValue }
-interface ApiError { error?: string; code?: string }
+interface ApiError { error?: string; code?: string; reset?: number }
 interface DisplayError { title: string; message: string; canRetry: boolean; code: string }
-
-function isQueryResponse(payload: unknown): payload is QueryResponse {
-  return typeof payload === "object" && payload !== null && "rows" in payload && Array.isArray(payload.rows);
-}
 
 function isApiError(payload: unknown): payload is ApiError {
   return typeof payload === "object" && payload !== null
@@ -41,19 +37,28 @@ function displayError(status: number, payload: ApiError): DisplayError {
   const message = payload.error ?? "We couldn’t complete that request. Please try again.";
   const code = payload.code ?? `HTTP_${status}`;
   switch (payload.code) {
+    case "INVALID_SERVER_RESPONSE": return { title: "The response could not be displayed", message, canRetry: true, code };
+    case "CLARIFICATION_REQUIRED": return { title: "Which statistic should we use?", message, canRetry: false, code };
+    case "QUERY_TIMEOUT": return { title: "Analysis timed out", message, canRetry: true, code };
     case "INVALID_QUESTION": return { title: "Check your question", message, canRetry: false, code };
     case "QUESTION_NOT_ANSWERABLE": return { title: "Ask for a measurable result", message, canRetry: false, code };
-    case "RATE_LIMITED": return { title: "Daily question limit reached", message, canRetry: false, code };
+    case "RATE_LIMITED": {
+      const reset = typeof payload.reset === "number" ? new Date(payload.reset) : null;
+      const resetText = reset && Number.isFinite(reset.valueOf()) ? ` Resets ${reset.toLocaleString()}.` : "";
+      return { title: "Question limit reached", message: message + resetText, canRetry: false, code };
+    }
     case "AI_BUSY": return { title: "Gemini quota or traffic limit reached", message, canRetry: true, code };
     case "AI_CONFIGURATION": return { title: "Production AI configuration needs attention", message, canRetry: false, code };
     case "AI_INVALID_RESPONSE": return { title: "Gemini response could not be validated", message, canRetry: true, code };
     case "AI_UNAVAILABLE": return { title: "Gemini is temporarily unavailable", message, canRetry: true, code };
     case "RATE_LIMIT_UNAVAILABLE": return { title: "Request protection temporarily unavailable", message, canRetry: true, code };
     case "DATA_UNAVAILABLE": return { title: "IPL database temporarily unavailable", message, canRetry: true, code };
+    case "QUERY_PLAN_FAILED": return { title: "The query could not be completed", message, canRetry: false, code };
+    case "DATA_CONFIGURATION": return { title: "Dataset connection unavailable", message, canRetry: false, code };
     case "UNSAFE_SQL": return { title: "Query rejected by safety checks", message: "The generated query did not meet the read-only safety policy. Try phrasing the question more directly.", canRetry: false, code };
     case "QUERY_FAILED": return { title: "Unable to prepare an answer", message, canRetry: true, code };
     default:
-      if (status === 429) return { title: "Daily question limit reached", message, canRetry: false, code };
+      if (status === 429) return { title: "Question limit reached", message, canRetry: false, code };
       if (status >= 500) return { title: "Service temporarily unavailable", message, canRetry: true, code };
       return { title: "Something went wrong", message, canRetry: true, code };
   }
@@ -73,8 +78,6 @@ export function QueryDashboard() {
   const [error, setError] = useState<DisplayError | null>(null);
   const [validationMessage, setValidationMessage] = useState("");
   const [loading, setLoading] = useState(false);
-  const [progressStep, setProgressStep] = useState(0);
-  const [progressComplete, setProgressComplete] = useState(false);
   const [slowRequest, setSlowRequest] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [overview, setOverview] = useState<Overview>({ seasons: null, matches: null, deliveries: null, players: null });
@@ -82,16 +85,15 @@ export function QueryDashboard() {
   const inFlight = useRef(false);
 
   useEffect(() => {
-    fetch("/api/overview").then((response) => response.json()).then((data: Overview) => setOverview(data)).catch(() => undefined);
+    fetch("/api/overview").then((response) => response.ok ? response.json() : Promise.reject()).then((data: Overview) => setOverview(data)).catch(() => undefined);
     window.requestAnimationFrame(() => setHistory(safeHistory()));
   }, []);
 
   useEffect(() => {
-    if (!loading || progressComplete) return;
-    const stepTimer = window.setInterval(() => setProgressStep((step) => Math.min(step + 1, QUERY_STEPS.length - 1)), 1550);
+    if (!loading) return;
     const slowTimer = window.setTimeout(() => setSlowRequest(true), 8_000);
-    return () => { window.clearInterval(stepTimer); window.clearTimeout(slowTimer); };
-  }, [loading, progressComplete]);
+    return () => { window.clearTimeout(slowTimer); };
+  }, [loading]);
 
   const stats = useMemo(() => [
     { label: "Dataset", value: "IPL", detail: "Ball-by-ball", icon: Database },
@@ -110,9 +112,9 @@ export function QueryDashboard() {
     inFlight.current = true;
     setQuestion(clean);
     setValidationMessage(""); setError(null); setResult(null);
-    setLoading(true); setProgressStep(0); setProgressComplete(false); setSlowRequest(false);
+    setLoading(true); setSlowRequest(false);
     try {
-      const response = await fetch("/api/query", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: clean }) });
+      const response = await fetch("/api/query", { method: "POST", signal: AbortSignal.timeout(55000), headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: clean }) });
       let payload: unknown;
       try {
         payload = await response.json();
@@ -120,37 +122,35 @@ export function QueryDashboard() {
         setError(displayError(response.status, { error: "The server returned an unreadable response. Please retry and check the deployment logs if it continues.", code: "INVALID_SERVER_RESPONSE" }));
         return;
       }
-      if (!response.ok || !isQueryResponse(payload)) {
-        setError(displayError(response.status, isApiError(payload) ? payload : { error: "The server returned an unexpected response format.", code: "INVALID_SERVER_RESPONSE" }));
+      const parsed = queryResponseSchema.safeParse(payload);
+      if (!response.ok || !parsed.success) {
+        setError(displayError(response.status, !response.ok && isApiError(payload) ? payload : { error: "The server returned an unexpected response format.", code: "INVALID_SERVER_RESPONSE" }));
         return;
       }
 
-      setProgressStep(QUERY_STEPS.length - 1);
-      setProgressComplete(true);
-      await new Promise((resolve) => window.setTimeout(resolve, 350));
-      setResult(payload);
+      setResult(parsed.data);
       const updated = [{ question: clean, askedAt: new Date().toISOString() }, ...history.filter((item) => item.question !== clean)].slice(0, 10);
       setHistory(updated);
-      localStorage.setItem("querypilot-history", JSON.stringify(updated));
+      try { localStorage.setItem("querypilot-history", JSON.stringify(updated)); } catch { /* History remains available in memory. */ }
       window.setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
     } catch {
       setError({ title: "Connection interrupted", message: "QueryPilot couldn’t reach the analysis service. Your question is still here, so you can retry safely.", canRetry: true, code: "CLIENT_NETWORK_ERROR" });
     } finally {
       setLoading(false);
-      setProgressComplete(false);
       inFlight.current = false;
     }
   }, [history, question]);
 
   function changeQuestion(value: string) {
     setQuestion(value);
+    setResult(null);
     if (validationMessage) setValidationMessage("");
     if (error) setError(null);
   }
 
   function clearHistory() {
     setHistory([]);
-    localStorage.removeItem("querypilot-history");
+    try { localStorage.removeItem("querypilot-history"); } catch { /* Storage may be disabled. */ }
   }
 
   return (
@@ -183,7 +183,7 @@ export function QueryDashboard() {
         <QueryForm question={question} loading={loading} validationMessage={validationMessage} onQuestionChange={changeQuestion} onSubmit={() => void executeQuery()} />
 
         <div className="mx-auto max-w-4xl">
-          {loading && <QueryProgress currentStep={progressStep} complete={progressComplete} slow={slowRequest} />}
+          {loading && <QueryProgress slow={slowRequest} />}
           {error && <ErrorState title={error.title} message={error.message} errorCode={error.code} canRetry={error.canRetry} onRetry={() => void executeQuery()} />}
         </div>
 

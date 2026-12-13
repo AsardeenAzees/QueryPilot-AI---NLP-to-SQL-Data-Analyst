@@ -14,7 +14,7 @@ const ResultChart = dynamic(() => import("./result-chart"), { ssr: false, loadin
 
 function csvCell(value: QueryValue): string {
   let text = value === null ? "" : String(value);
-  if (/^[=+\-@]/.test(text)) text = `'${text}`;
+  if (typeof value === "string" && /^(?:\s*[=+\-@]|[\t\r\n])/.test(text)) text = `'${text}`;
   return `"${text.replaceAll('"', '""')}"`;
 }
 
@@ -34,6 +34,7 @@ export function ResultPanel({ result }: { result: QueryResponse }) {
               <p className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-[.16em] text-[var(--accent-strong)]"><Sparkles className="size-3.5" />Data-backed answer</p>
               <h2 className="text-xl font-extrabold tracking-tight text-[var(--text)] sm:text-2xl">{result.title}</h2>
               <p className="mt-2 max-w-3xl text-sm leading-6 text-[var(--text-muted)] sm:text-base">{result.summary}</p>
+              {!!result.warnings?.length && <div className="mt-3"><strong>Partial answer</strong><ul className="list-disc pl-5">{result.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul></div>}
             </div>
             <Button variant="secondary" size="sm" onClick={downloadCsv} aria-label="Download result as CSV" className="w-full shrink-0 sm:w-auto"><Download className="size-4" />Download CSV</Button>
           </div>

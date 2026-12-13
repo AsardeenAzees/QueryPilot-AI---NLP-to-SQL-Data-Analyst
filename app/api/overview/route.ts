@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { executeReadOnlyQuery } from "@/lib/db/neon";
 
-export const revalidate = 3600;
+export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
@@ -11,10 +11,10 @@ export async function GET() {
         (SELECT COUNT(*) FROM ipl_match) AS matches,
         (SELECT COUNT(*) FROM ball_by_ball) AS deliveries,
         (SELECT COUNT(*) FROM player_info WHERE is_umpire IS NOT TRUE) AS players
-      FROM ipl_match LIMIT 1
+
     `);
     return NextResponse.json(rows[0] ?? {}, { headers: { "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400" } });
   } catch {
-    return NextResponse.json({ seasons: null, matches: null, deliveries: null, players: null });
+    return NextResponse.json({ code: "DATA_UNAVAILABLE" }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }

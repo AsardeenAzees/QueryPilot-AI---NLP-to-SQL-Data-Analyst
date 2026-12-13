@@ -9,10 +9,10 @@ export default defineConfig({
   reporter: process.env.CI ? "github" : "html",
   use: { baseURL: "http://localhost:3100", trace: "on-first-retry" },
   webServer: {
-    command: "npm run dev -- -p 3100",
+    command: "npm run build && npm run start -- -p 3100",
     url: "http://localhost:3100",
     reuseExistingServer: false,
-    env: { E2E_MOCK_API: "true" },
+    env: { DATABASE_URL: "", GEMINI_API_KEY: "", UPSTASH_REDIS_REST_URL: "", UPSTASH_REDIS_REST_TOKEN: "" },
     timeout: 120_000,
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],

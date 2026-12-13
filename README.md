@@ -1,6 +1,6 @@
 # QueryPilot AI — Natural Language Data Analyst
 
-QueryPilot AI is a public, login-free NLP-to-SQL portfolio application for exploring IPL cricket data. A visitor asks a question in ordinary English; Gemini proposes one PostgreSQL query, the server parses and validates it, a read-only Neon role executes it, and the dashboard presents a local factual summary, table, chart, SQL, and CSV download.
+QueryPilot AI is a public, login-free NLP-to-SQL portfolio application for exploring IPL cricket data. A visitor asks a question in ordinary English; the planner selects a verified local query pattern or asks Gemini for one PostgreSQL query, the server parses and validates it, a read-only Neon role executes it, and the dashboard presents a local factual summary, table, chart, SQL, and CSV download.
 
 ## Architecture
 
@@ -11,11 +11,11 @@ flowchart LR
   R --> C{"1-hour cache hit?"}
   C -- Yes --> UI["Dashboard result"]
   C -- No --> S["IPL semantic model"]
-  S --> G["Gemini structured output"]
+  S --> G["Local plan or Gemini structured output"]
   G --> V["PostgreSQL AST + allowlist validation"]
   V --> N["Read-only Neon query\n5s timeout · 200 rows"]
   N -->|success| L["Local summary + chart contract"]
-  N -->|database error, once| P["Gemini repair"]
+  N -->|repairable SQLSTATE, once| P["Gemini repair"]
   P --> V
   L --> C
   C --> UI
@@ -32,7 +32,7 @@ The browser never receives database, Gemini, or Upstash credentials. There is no
 - Neon read-only database role and five-second statement timeout
 - Upstash fixed-window rate limiting (10 questions/IP/24 hours) and one-hour public IPL cache
 - Responsive accessible dashboard with light, dark, and system themes
-- Six-step request progress experience, friendly retry states, keyboard submission, and duplicate-request prevention
+- Request status and slow-response feedback, friendly retry states, keyboard submission, and duplicate-request prevention
 - Responsive Recharts visualisation, sticky result tables, and CSV export
 - Syntax-highlighted PostgreSQL viewer with copy and expand/collapse controls; SQL remains available for cached answers
 - Device-local query history with timestamps and rerun/clear controls, plus an environment-configurable per-IP question limit (default 10)
@@ -40,7 +40,7 @@ The browser never receives database, Gemini, or Upstash credentials. There is no
 
 ## Quick start
 
-Requirements: Node.js 22+, npm, a Neon PostgreSQL project, a Gemini API key, and optionally Upstash Redis.
+Requirements: Node.js 22+, npm, a Neon PostgreSQL project, a Gemini API key, and Upstash Redis for production.
 
 ```bash
 npm install
@@ -89,11 +89,15 @@ Verified expectations for the supplied dataset:
 |---|---|
 | `npm run dev` | Start local Next.js development |
 | `npm run data:import` | Import the configured IPL CSV files |
+| `npm run data:verify` | Import the four supplied CSVs into disposable local PostgreSQL and compare query results with independent CSV aggregates |
+| `npm run test:live` | Run opt-in staging checks with explicitly configured test credentials |
 | `npm run typecheck` | Run strict TypeScript checks |
 | `npm run lint` | Run ESLint |
 | `npm test` | Run Vitest unit and contract tests |
 | `npm run test:e2e` | Run Playwright browser tests |
 | `npm run build` | Create the production build |
+
+See [the production-readiness audit](docs/PRODUCTION_READINESS_AUDIT.md) for release blockers and verification results.
 
 ## Quality assurance
 
@@ -180,7 +184,7 @@ The workflow is continuous integration (CI): it validates that a change is safe 
 4. In **Settings → Branches**, optionally protect `main` and require both `quality` and `e2e` checks before merging.
 5. Do not commit `.env`, CSV files, database passwords, or API keys.
 
-The current CI workflow does not need Neon, Gemini, or Upstash secrets because browser tests use `E2E_MOCK_API=true`, and the production build does not execute live queries. Application secrets are needed only in local `.env` files and the Vercel project environment.
+The current CI workflow does not need Neon, Gemini, or Upstash secrets because Playwright intercepts successful query and overview requests, and the production build does not execute live queries. Application secrets are needed only in local `.env` files and the Vercel project environment.
 
 For deployment, connect the GitHub repository to Vercel. Vercel can create preview deployments for pull requests and a production deployment when changes reach the configured production branch. Add the server environment variables in Vercel rather than GitHub unless a future workflow explicitly performs live integration tests or deployment. Set `QUERY_RATE_LIMIT_ENABLED=true` and `QUERY_RATE_LIMIT=20` in the Vercel Production environment for the intended public allowance; when the limit is missing or invalid, the server defaults to 10 questions per IP. Local testing can set `QUERY_RATE_LIMIT_ENABLED=false`, which bypasses IP reading and Upstash rate-limit enforcement without disabling result caching.
 

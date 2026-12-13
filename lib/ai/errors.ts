@@ -23,5 +23,6 @@ export function classifyGeminiFailure(error: unknown): GeminiFailureReason {
 
 export function isRetryableGeminiFailure(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /\b503\b|service.?unavailable|temporar(?:y|ily)|overload|timeout|fetch failed|ECONNRESET|ETIMEDOUT/i.test(message);
+  if (classifyGeminiFailure(error) !== "unavailable") return false;
+  return /\b50[0234]\b|service.?unavailable|temporar(?:y|ily)|overload|timeout|fetch failed|ECONNRESET|ETIMEDOUT/i.test(message);
 }

@@ -11,6 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "data:verify": "tsx scripts/data/verify.ts",
+    "test:live": "vitest run tests/unit/live-evaluation.test.ts",
     "data:import": "tsx scripts/data/import.ts"
   },
   "dependencies": {
@@ -20,7 +22,7 @@
     "@upstash/redis": "^1.35.6",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "csv-parse": "^6.1.0",
+    "csv-parse": "^7.0.3",
     "iconv-lite": "^0.7.0",
     "lucide-react": "^0.468.0",
     "next": "^16.0.7",
@@ -34,6 +36,7 @@
     "zod": "^4.1.13"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@eslint/eslintrc": "^3.3.3",
     "@playwright/test": "^1.57.0",
     "@tailwindcss/postcss": "^4.1.17",

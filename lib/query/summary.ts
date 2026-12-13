@@ -1,19 +1,11 @@
 import type { QueryRow } from "./schemas";
 
-function label(value: string): string {
-  return value.replaceAll("_", " ");
-}
-
-export function createLocalSummary(rows: QueryRow[], columns: string[], instruction: string): string {
-  if (rows.length === 0) return "No matching records were found for this question.";
-  const first = rows[0];
-  if (columns.length >= 2) {
-    const firstValue = first[columns[0]];
-    const secondValue = first[columns[1]];
-    if (firstValue !== null && secondValue !== null) {
-      return `${String(firstValue)} leads with ${String(secondValue)} ${label(columns[1])}.`;
-    }
-  }
-  if (columns.length === 1) return `${label(columns[0])}: ${String(first[columns[0]])}.`;
-  return `${rows.length} result${rows.length === 1 ? "" : "s"} returned. ${instruction}`;
+export function createLocalSummary(rows: QueryRow[], columns: string[]): string {
+  if (!rows.length) return "No matching records were found in the IPL dataset.";
+  const describe = (row: QueryRow) => columns.map(column => `${column.replaceAll("_", " ")}: ${row[column] ?? "unavailable"}`).join(", ");
+  const fields = describe(rows[0]);
+  if (rows.length === 2 && columns[0] === "batter") return `IPL dataset results — ${fields}. ${describe(rows[1])}.`;
+  if (rows.length === 1) return `IPL dataset result — ${fields}.`;
+  const limit = rows.length === 200 ? " The 200-row display limit was reached." : "";
+  return `${rows.length} rows returned from the IPL dataset. First row — ${fields}.${limit}`;
 }

@@ -34,3 +34,20 @@ describe("SQL AST security validation", () => {
     expect(enforceRowLimit("SELECT * FROM teams LIMIT 500")).toBe("SELECT * FROM (SELECT * FROM teams LIMIT 500) AS querypilot_result LIMIT 200");
   });
 });
+
+it.each([
+  "SELECT reverse(team_name) FROM teams",
+  "SELECT team_id FROM teams UNION ALL SELECT 1 FROM unknown_table",
+  "WITH summary AS (SELECT team_id FROM teams) SELECT team_id FROM public.summary",
+  "SELECT team_name FROM teams, ipl_match",
+])("rejects unsupported analytical plans", sql => expect(() => validateSql(sql, model)).toThrow());
+
+it("accepts a grouped derived table and a scoped CTE in a union", () => {
+  const sql = "WITH winners AS (SELECT match_winner FROM ipl_match) SELECT team_name FROM (SELECT team_name FROM teams) AS t UNION ALL SELECT match_winner FROM winners";
+  expect(validateSql(sql, model)).toBe(sql);
+});
+
+it("checks unambiguous base columns and preserves output aliases", () => {
+  expect(() => validateSql("SELECT nickname FROM teams", model)).toThrow();
+  expect(validateSql("SELECT team_name AS label FROM teams ORDER BY label", model)).toContain("ORDER BY");
+});

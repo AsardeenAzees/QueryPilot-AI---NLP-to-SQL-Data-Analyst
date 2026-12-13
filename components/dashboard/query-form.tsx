@@ -8,7 +8,7 @@ export const EXAMPLE_QUESTIONS = [
   "Who hit the most sixes?",
   "Who took the most wickets?",
   "Which team won the most matches?",
-  "Compare Virat Kohli and MS Dhoni.",
+  "Compare Virat Kohli and MS Dhoni by runs.",
   "Which venues hosted the most matches?",
 ] as const;
 
