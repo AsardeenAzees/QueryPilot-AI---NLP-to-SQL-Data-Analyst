@@ -2,23 +2,15 @@ import "server-only";
 
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
-import semanticModel from "@/config/semantic/ipl.json";
-import { createHash } from "node:crypto";
+import { cacheKey, getQueryRateLimit } from "./settings";
+export { getQueryRateLimit } from "./settings";
 import { queryResponseSchema, type QueryResponse } from "@/lib/query/schemas";
 
 let redis: Redis | null | undefined;
 let limiter: Ratelimit | null | undefined;
 
-const DEFAULT_QUERY_RATE_LIMIT = 10;
-const semanticRevision = createHash("sha256").update(JSON.stringify(semanticModel)).digest("hex").slice(0, 16);
-
 export function isQueryRateLimitEnabled(): boolean {
   return process.env.NODE_ENV === "production" || process.env.QUERY_RATE_LIMIT_ENABLED?.trim().toLowerCase() !== "false";
-}
-
-export function getQueryRateLimit(): number {
-  const configured = Number(process.env.QUERY_RATE_LIMIT);
-  return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_QUERY_RATE_LIMIT;
 }
 
 function getRedis(): Redis | null {
@@ -52,11 +44,6 @@ export async function checkRateLimit(identifier: string): Promise<{ success: boo
   const result = await rateLimit.limit(identifier);
   if (result.reason === "timeout") throw new Error("Request protection timed out");
   return { success: result.success, remaining: result.remaining, reset: result.reset, limit };
-}
-
-function cacheKey(question: string): string {
-  const digest = createHash("sha256").update(question.trim()).digest("hex");
-  return `querypilot:cache:ipl:v2:${semanticRevision}:${process.env.DATASET_REVISION ?? "2008-2025-v1"}:${digest}`;
 }
 
 export async function getCachedResult(question: string): Promise<QueryResponse | null> {

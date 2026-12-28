@@ -23,7 +23,17 @@ beforeEach(() => {
   vi.mocked(db.executeReadOnlyQuery).mockResolvedValue(dbResult);
   vi.mocked(ai.generateQuery).mockResolvedValue(plan);
 });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+
+it("uses Cloudflare's visitor address for the Worker rate limit", async () => {
+  vi.stubEnv("CLOUDFLARE_WORKER", "1");
+  await POST(new Request("https://worker.example/api/query", {
+    method: "POST",
+    headers: { "CF-Connecting-IP": "192.0.2.1", "X-Forwarded-For": "192.0.2.2" },
+    body: JSON.stringify({ question: "Who hit most 6s?" }),
+  }));
+  expect(store.checkRateLimit).toHaveBeenCalledWith("192.0.2.1");
+});
 
 it.each(["Who hit most 6s?", "Which batter has hit the most sixes?", "Who hit the most sixes?"])("uses validated local SQL for %s", async question => {
   const response = await ask(question);

@@ -1,5 +1,7 @@
 # QueryPilot AI — Natural Language Data Analyst
 
+**Hosting on Cloudflare Workers** — Follow [the GitHub deployment guide](docs/CLOUDFLARE.md). This target uses a Durable Object for daily limits and the Workers Cache API for results. The standard Next.js server uses Upstash.
+
 QueryPilot AI is a public, login-free NLP-to-SQL portfolio application for exploring IPL cricket data. A visitor asks a question in ordinary English; the planner selects a verified local query pattern or asks Gemini for one PostgreSQL query, the server parses and validates it, a read-only Neon role executes it, and the dashboard presents a local factual summary, table, chart, SQL, and CSV download.
 
 ## Architecture
@@ -40,7 +42,7 @@ The browser never receives database, Gemini, or Upstash credentials. There is no
 
 ## Quick start
 
-Requirements: Node.js 22+, npm, a Neon PostgreSQL project, a Gemini API key, and Upstash Redis for production.
+Use Node.js 22.24.0, npm, a Neon PostgreSQL project and a Gemini API key. The standalone Next.js production server also requires Upstash Redis.
 
 ```bash
 npm install
@@ -184,7 +186,7 @@ The workflow is continuous integration (CI): it validates that a change is safe 
 4. In **Settings → Branches**, optionally protect `main` and require both `quality` and `e2e` checks before merging.
 5. Do not commit `.env`, CSV files, database passwords, or API keys.
 
-The current CI workflow does not need Neon, Gemini, or Upstash secrets because Playwright intercepts successful query and overview requests, and the production build does not execute live queries. Application secrets are needed only in local `.env` files and the Vercel project environment.
+The CI workflow builds both targets without service credentials. Playwright intercepts query and overview requests. Configure runtime secrets in the hosting platform and keep local values in the ignored `.env` file.
 
 For deployment, connect the GitHub repository to Vercel. Vercel can create preview deployments for pull requests and a production deployment when changes reach the configured production branch. Add the server environment variables in Vercel rather than GitHub unless a future workflow explicitly performs live integration tests or deployment. Set `QUERY_RATE_LIMIT_ENABLED=true` and `QUERY_RATE_LIMIT=20` in the Vercel Production environment for the intended public allowance; when the limit is missing or invalid, the server defaults to 10 questions per IP. Local testing can set `QUERY_RATE_LIMIT_ENABLED=false`, which bypasses IP reading and Upstash rate-limit enforcement without disabling result caching.
 

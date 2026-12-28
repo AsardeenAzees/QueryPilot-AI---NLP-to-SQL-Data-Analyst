@@ -11,3 +11,8 @@ data/source/*.yaml
 data/source/*.yml
 !.gitkeep
 *.tsbuildinfo
+/dist/
+.vinext/
+.cloudflare/
+.wrangler/
+.dev.vars*

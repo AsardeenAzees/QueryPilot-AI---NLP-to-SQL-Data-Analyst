@@ -4,7 +4,7 @@ import { generateQuery, repairQuery } from "@/lib/ai/gemini";
 import { GeminiQueryError } from "@/lib/ai/errors";
 import { loadSemanticModel } from "@/lib/data/loaders";
 import { executeReadOnlyQuery } from "@/lib/db/neon";
-import { cacheResult, checkRateLimit, getCachedResult, isQueryRateLimitEnabled } from "@/lib/rate-limit/upstash";
+import { cacheResult, checkRateLimit, getCachedResult, isQueryRateLimitEnabled } from "@/lib/rate-limit/store";
 import { chartForResult, queryResponseSchema, questionSchema, type GeneratedQuery, type QueryResponse } from "@/lib/query/schemas";
 import { createLocalSummary } from "@/lib/query/summary";
 import { enforceRowLimit, IntentMismatchError, SqlValidationError, validateSql } from "@/lib/query/sql-validator";
@@ -14,6 +14,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 function ipAddress(request: Request): string {
+  if (process.env.CLOUDFLARE_WORKER === "1") return request.headers.get("cf-connecting-ip")?.trim() || "unknown";
   if (process.env.VERCEL === "1") return request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() || "unknown";
   return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "unknown";
 }
@@ -97,7 +98,7 @@ export async function POST(request: Request) {
     stage = "cache";
     let cached: QueryResponse | null = null;
     try {
-      cached = await getCachedResult(question);
+      cached = await getCachedResult(question, request.url);
     } catch {
       log("cache-read-failed");
     }
@@ -143,7 +144,7 @@ export async function POST(request: Request) {
     };
     queryResponseSchema.parse(response);
     try {
-      if (!scope.warnings.length) await cacheResult(question, response);
+      if (!scope.warnings.length) await cacheResult(question, response, request.url);
     } catch {
       log("cache-write-failed");
     }

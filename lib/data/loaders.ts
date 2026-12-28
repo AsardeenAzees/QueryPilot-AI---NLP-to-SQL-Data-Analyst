@@ -1,29 +1,28 @@
 import "server-only";
 
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import { cache } from "react";
+import { z } from "zod";
+import ipl from "@/config/datasets/ipl.json";
+import iplModel from "@/config/semantic/ipl.json";
 import type { DatasetConfig, SemanticModel } from "./types";
 
-function safeConfigPath(relativePath: string): string {
-  const root = process.cwd();
-  const resolved = path.resolve(root, relativePath);
-  if (!resolved.startsWith(root + path.sep)) throw new Error("Configuration path escapes the project root.");
-  return resolved;
+// Static imports include both contracts in the Worker bundle.
+const files = z.array(z.object({
+  path: z.string(),
+  table: z.string(),
+  encoding: z.enum(["utf8", "win1252"]),
+  conflictColumns: z.array(z.string()),
+  columns: z.record(z.string(), z.array(z.string())),
+})).parse(ipl.files);
+
+export async function loadDatasetConfig(datasetId = "ipl"): Promise<DatasetConfig> {
+  if (datasetId !== ipl.id) throw new Error("Unknown dataset.");
+  return { ...ipl, files };
 }
 
-async function readJson<T>(relativePath: string): Promise<T> {
-  return JSON.parse(await readFile(safeConfigPath(relativePath), "utf8")) as T;
+export async function loadSemanticModel(datasetId = "ipl"): Promise<SemanticModel> {
+  await loadDatasetConfig(datasetId);
+  return iplModel;
 }
-
-export const loadDatasetConfig = cache(async (datasetId = "ipl"): Promise<DatasetConfig> =>
-  readJson<DatasetConfig>(`config/datasets/${datasetId}.json`),
-);
-
-export const loadSemanticModel = cache(async (datasetId = "ipl"): Promise<SemanticModel> => {
-  const dataset = await loadDatasetConfig(datasetId);
-  return readJson<SemanticModel>(dataset.semanticModel);
-});
 
 export function allowedTables(model: SemanticModel): Map<string, Set<string>> {
   return new Map(
