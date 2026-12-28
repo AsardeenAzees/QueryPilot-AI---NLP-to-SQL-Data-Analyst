@@ -18,7 +18,7 @@
     "build:vinext": "vite build",
     "start:vinext": "vite preview",
     "check:vinext": "cf deploy --prebuilt --dry-run",
-    "deploy:vinext": "cf deploy --prebuilt"
+    "deploy:vinext": "tsx scripts/cloudflare/deploy.ts"
   },
   "dependencies": {
     "@google/genai": "^1.29.0",
