@@ -15,10 +15,14 @@ export default function ResultChart({ result }: { result: QueryResponse }) {
   const { rows } = result;
   const chart = chartForResult(result.chart, result.columns, rows);
   const chartRows = useMemo(() => {
-    if (!chart.yKey) return [];
-    const key = chart.yKey;
-    return rows.slice(0, 20).map(row => ({ ...row, [key]: Number(row[key]) }));
-  }, [rows, chart.yKey]);
+    const xKey = chart.xKey, yKey = chart.yKey;
+    if (!xKey || !yKey) return [];
+    return rows.slice(0, 20).map(row => ({
+      ...row,
+      [xKey]: chart.type === "scatter" ? Number(row[xKey]) : row[xKey],
+      [yKey]: Number(row[yKey]),
+    }));
+  }, [rows, chart.xKey, chart.yKey, chart.type]);
   if (chart.type === "none" || !chart.xKey || !chart.yKey || chartRows.length === 0) return null;
   const common = { data: chartRows, margin: { top: 8, right: 12, bottom: 12, left: 0 } };
   const tooltipStyle = { background: "var(--surface-raised)", border: "1px solid var(--border)", borderRadius: 12, color: "var(--text)" };
@@ -34,7 +38,7 @@ export default function ResultChart({ result }: { result: QueryResponse }) {
           ) : chart.type === "pie" ? (
             <PieChart><Pie data={chartRows} dataKey={chart.yKey} nameKey={chart.xKey} innerRadius="45%" outerRadius="75%" paddingAngle={2}>{chartRows.map((_, index) => <Cell key={index} fill={COLORS[index % COLORS.length]} />)}</Pie><Tooltip contentStyle={tooltipStyle} /><Legend /></PieChart>
           ) : (
-            <ScatterChart {...common}><CartesianGrid stroke="var(--chart-grid)" /><XAxis dataKey={chart.xKey} name={chart.xKey} stroke="var(--text-subtle)" tick={{ fontSize: 11 }} /><YAxis dataKey={chart.yKey} name={chart.yKey} stroke="var(--text-subtle)" tick={{ fontSize: 11 }} width={50} /><Tooltip contentStyle={tooltipStyle} cursor={{ strokeDasharray: "3 3" }} /><Scatter data={chartRows} fill="#0ea5e9" /></ScatterChart>
+            <ScatterChart {...common}><CartesianGrid stroke="var(--chart-grid)" /><XAxis type="number" dataKey={chart.xKey} name={chart.xKey} stroke="var(--text-subtle)" tick={{ fontSize: 11 }} /><YAxis dataKey={chart.yKey} name={chart.yKey} stroke="var(--text-subtle)" tick={{ fontSize: 11 }} width={50} /><Tooltip contentStyle={tooltipStyle} cursor={{ strokeDasharray: "3 3" }} /><Scatter data={chartRows} fill="#0ea5e9" /></ScatterChart>
           )}
         </ResponsiveContainer>
       </div>

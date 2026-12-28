@@ -102,6 +102,24 @@ test("keyboard shortcut submits and loading prevents duplicates", async ({ page 
   expect(requests).toBe(1);
 });
 
+test("scatter plots space numeric strings by value", async ({ page }) => {
+  await page.route("**/api/query", route => route.fulfill({ json: {
+    ...queryResponse(),
+    chart: { type: "scatter", xKey: "runs", yKey: "sixes" },
+    columns: ["runs", "sixes"],
+    rows: [{ runs: "10", sixes: "1" }, { runs: "20", sixes: "2" }, { runs: "90", sixes: "4" }],
+    rowCount: 3,
+  } }));
+  await page.goto("/");
+  await askQuestion(page, "Plot runs against sixes");
+  const points = page.locator(".recharts-scatter-symbol");
+  await expect(points).toHaveCount(3);
+  await expect.poll(() => points.evaluateAll(nodes => {
+    const [a, b, c] = nodes.map(node => node.getBoundingClientRect().x).sort((x, y) => x - y);
+    return (c - b) / (b - a);
+  })).toBeCloseTo(7, 1);
+});
+
 test("successful result displays analytics metadata and SQL", async ({ page }) => {
   await page.goto("/");
   await askQuestion(page);

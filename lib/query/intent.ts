@@ -15,7 +15,15 @@ export function assessQuestion(question: string): { code: string; message: strin
 
 // Build local SQL only when the complete request matches a supported pattern.
 export function leaderboardPlan(question: string): GeneratedQuery | undefined {
-  const text = question.toLowerCase().trim().replace(/[?!.]+$/, "").replace(/\s+/g, " ");
+  const text = question.toLowerCase().trim().replace(/[?!.]+$/, "").replace(/\s+/g, " ").replace(/ in ipl history$/, "");
+  if (text === "which venues hosted the most matches") {
+    return {
+      title: "Top 20 IPL venues by matches hosted",
+      shortAnswerInstruction: "Report the leading venue and match count.",
+      sql: "SELECT venue, COUNT(*) AS matches FROM ipl_match WHERE venue IS NOT NULL GROUP BY venue ORDER BY matches DESC, venue LIMIT 20",
+      chart: { type: "bar", xKey: "venue", yKey: "matches" },
+    };
+  }
   if (/^which team (?:has )?won (?:the )?most matches,? and who was its highest run scorer$/.test(text)) {
     return {
       title: "Most wins and top run scorers by recorded team name",
@@ -84,7 +92,8 @@ function comparisonPlan(text: string): GeneratedQuery | undefined {
   const match = /^compare ([a-z ]+) (?:and|vs\.?) ([a-z ]+) (?:by|on) (.+)$/.exec(text);
   if (!match) return;
   const first = playerAliases.get(match[1]), second = playerAliases.get(match[2]);
-  const metrics = [...new Set(match[3].split(/\s*,\s*(?:and\s+)?|\s+and\s+/))];
+  const metrics = [...new Set(match[3].split(/\s*,\s*(?:and\s+)?|\s+and\s+/)
+    .map(metric => metric === "batting strike rate" ? "strike rate" : metric))];
   if (!first || !second || first === second || !metrics.every(metric => Object.hasOwn(comparisonMetrics, metric))) return;
   return {
     title: `${first} and ${second} — ${metrics.join(", ")}`,

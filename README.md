@@ -75,7 +75,7 @@ The supplied source has one known cross-file identifier mismatch: delivery match
 - Who hit the most sixes?
 - Who took the most wickets?
 - Which team won the most matches?
-- Compare Virat Kohli and MS Dhoni.
+- Compare Virat Kohli and MS Dhoni by runs.
 - Which venues hosted the most matches?
 
 Verified expectations for the supplied dataset:

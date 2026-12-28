@@ -104,6 +104,9 @@ async function main() {
     assert.deepEqual(result.map(row => Object.values(row).map(String)), [expected.map(String)]);
     console.log("PASS", question);
   }
+  const venueRows = await runPlan("Which venues hosted the most matches?");
+  assert.equal(venueRows.length, 20);
+  assert.deepEqual([venueRows[0].venue, Number(venueRows[0].matches)], reference.venues);
   const teamRows = await runPlan("Which team won the most matches, and who was its highest run scorer?");
   assert.deepEqual(teamRows.map(row => Object.values(row).map(String)), [[...reference.wins, ...leader(mumbaiRuns)].map(String)]);
   console.log("PASS team wins and highest run scorer", teamRows[0]);

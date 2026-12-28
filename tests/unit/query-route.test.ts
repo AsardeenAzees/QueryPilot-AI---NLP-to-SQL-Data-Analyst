@@ -31,6 +31,15 @@ it.each(["Who hit most 6s?", "Which batter has hit the most sixes?", "Who hit th
   expect(ai.generateQuery).not.toHaveBeenCalled();
 });
 it.each([
+  ["Which player hit the most sixes in IPL history?", "batter_runs = 6"],
+  ["Which venues hosted the most matches?", "ORDER BY matches DESC, venue LIMIT 20"],
+  ["Compare Kohli and Dhoni by batting strike rate.", "AS strike_rate"],
+])("runs the suggested question without Gemini: %s", async (question, clause) => {
+  expect((await ask(question)).status).toBe(200);
+  expect(ai.generateQuery).not.toHaveBeenCalled();
+  expect(db.executeReadOnlyQuery).toHaveBeenCalledWith(expect.stringContaining(clause), expect.any(AbortSignal));
+});
+it.each([
   ["Who is the best batsman?", "CLARIFICATION_REQUIRED"],
   ["Compare VK and MSD", "CLARIFICATION_REQUIRED"],
   ["What about the previous season?", "CLARIFICATION_REQUIRED"],
